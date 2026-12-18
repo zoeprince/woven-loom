@@ -1,0 +1,60 @@
+name: Weave approved threads
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild even if nothing changed'
+        default: '0'
+permissions:
+  contents: write
+concurrency:
+  group: weave
+  cancel-in-progress: false
+jobs:
+  weave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Anything new?
+        id: chk
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, os
+          db = 'https://threads-he-wove-default-rtdb.firebaseio.com'
+          wp = json.loads(urllib.request.urlopen(db + '/wp.json?shallow=true').read() or b'null') or {}
+          built = json.loads(urllib.request.urlopen(db + '/wcf/built.json').read() or b'null') or {}
+          slugs = ','.join(sorted(wp))
+          same = slugs == ','.join(sorted(s for s in (built.get('slugs') or '').split(',') if s)) and built.get('sig') not in (None, 'retry')
+          # edits to an existing thread change its content but not its slug: rebuild at least hourly to catch those
+          import time
+          stale = (time.time() * 1000 - (built.get('at') or 0)) > 3500 * 1000
+          go = (not same) or stale or os.environ.get('FORCE') == '1'
+          open(os.environ['GITHUB_OUTPUT'], 'a').write('go=%s\n' % ('1' if go else '0'))
+          print('threads:', len(wp), 'go:', go)
+          PY
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+      - uses: actions/setup-python@v5
+        if: steps.chk.outputs.go == '1'
+        with:
+          python-version: '3.12'
+      - name: Weave
+        if: steps.chk.outputs.go == '1'
+        run: |
+          pip install --quiet pillow google-auth requests
+          python3 weave.py action
+        env:
+          GOOGLE_SA: ${{ secrets.GOOGLE_SA }}
+          FORCE: ${{ github.event.inputs.force }}
+      - name: Keep the schedule awake
+        run: |
+          last=$(git log -1 --format=%ct); now=$(date +%s)
+          if [ $((now-last)) -gt 2592000 ]; then
+            git config user.name "woven-loom"; git config user.email "woven-loom@users.noreply.github.com"
+            date -u > .keepalive; git add .keepalive; git commit -m "keep the loom awake"; git push
+          fi
