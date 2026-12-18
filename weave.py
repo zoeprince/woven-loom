@@ -476,6 +476,7 @@ def action():
     built = json.loads(get(DB + '/wcf/built.json') or b'null') or {}
     if built.get('sig') == sig and not force:
         print('nothing new to weave (%d threads)' % len(threads))
+        google_flag(sa)
         return
     live = lambda p: get(SITE + p + ('&' if '?' in p else '?') + 'nc=%d' % time.time()).decode('utf-8')
     files = build_files(threads, live('/testimony/index.html'), live('/sitemap.xml'), live('/feed.xml'), live('/llms.txt'), get(SITE + '/og-woven.jpg'))
